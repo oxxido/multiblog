@@ -1,34 +1,41 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyReply, FastifyRequest, FastifyInstance } from "fastify";
 import { z } from "zod";
-import postgres from "postgres";
 import {
   archiveSpace,
   createSpace,
   getSpace,
   listSpaces,
+  type SpaceDetail,
   unarchiveSpace,
   updateSpace,
 } from "../../modules/taxonomy/spaces.js";
 import { resolveCoverImage } from "../../modules/media/media.js";
+import {
+  formErrorMessage,
+  isUniqueViolation,
+  PICK_MESSAGE,
+  REQUIRED_MESSAGE,
+  slugField,
+  submittedText,
+  validUuidOrNull,
+} from "./formErrors.js";
 
-const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
-const SLUG_MESSAGE = "Sólo minúsculas, números y guiones";
 
 const coverMediaIdField = z.preprocess(
   (value) => (typeof value === "string" && value.trim().length > 0 ? value : null),
-  z.uuid().nullable(),
+  z.uuid(PICK_MESSAGE).nullable(),
 );
 
 const spaceFormSchema = z.object({
-  slug: z.string().min(1).regex(SLUG_PATTERN, SLUG_MESSAGE),
-  subdomain: z.string().min(1).regex(SLUG_PATTERN, SLUG_MESSAGE),
-  name: z.string().min(1),
+  slug: slugField,
+  subdomain: slugField,
+  name: z.string().min(1, REQUIRED_MESSAGE),
   description: z.string().trim().transform((value) => (value.length > 0 ? value : null)),
   accentColor: z
     .string()
     .trim()
-    .regex(HEX_COLOR_PATTERN, "Color inválido (se espera #rrggbb)")
+    .regex(HEX_COLOR_PATTERN, "color inválido (se espera #rrggbb)")
     .or(z.literal(""))
     .transform((value) => (value.length > 0 ? value : null)),
   coverMediaId: coverMediaIdField,
@@ -36,10 +43,43 @@ const spaceFormSchema = z.object({
 
 const idParamSchema = z.object({ id: z.uuid() });
 
-const UNIQUE_VIOLATION = "23505";
+const SPACE_FIELD_LABELS = {
+  slug: "Slug",
+  subdomain: "Subdominio",
+  name: "Nombre",
+  description: "Descripción",
+  accentColor: "Color de acento",
+  coverMediaId: "Portada",
+};
 
-function isUniqueViolation(error: unknown): boolean {
-  return error instanceof postgres.PostgresError && error.code === UNIQUE_VIOLATION;
+const DUPLICATE_MESSAGE = "El slug o el subdominio ya están en uso";
+
+function spaceValues(space: SpaceDetail | null): Record<string, string> {
+  if (!space) {
+    return {};
+  }
+  return {
+    slug: space.slug,
+    subdomain: space.subdomain,
+    name: space.name,
+    description: space.description ?? "",
+    accentColor: space.accentColor ?? "",
+    coverMediaId: space.coverMediaId ?? "",
+  };
+}
+
+// Vuelve a mostrar el formulario con lo que se envió y el motivo del rechazo,
+// en lugar de una pantalla con el error crudo.
+async function renderWithError(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  space: SpaceDetail | null,
+  action: string,
+  error: string,
+): Promise<void> {
+  const values = submittedText(request.body);
+  const cover = await resolveCoverImage(validUuidOrNull(values.coverMediaId));
+  await reply.code(400).view("admin/spaces/form.eta", { space, cover, action, values, error });
 }
 
 export default function spaceRoutes(fastify: FastifyInstance): void {
@@ -49,13 +89,14 @@ export default function spaceRoutes(fastify: FastifyInstance): void {
   });
 
   fastify.get("/new", async (_request, reply) => {
-    await reply.view("admin/spaces/form.eta", { space: null, cover: null, action: "/admin/espacios" });
+    await reply.view("admin/spaces/form.eta", { space: null, cover: null, action: "/admin/espacios", values: {}, error: null });
   });
 
   fastify.post("/", async (request, reply) => {
+    const action = "/admin/espacios";
     const parsed = spaceFormSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send(parsed.error.message);
+      return renderWithError(request, reply, null, action, formErrorMessage(parsed.error, SPACE_FIELD_LABELS));
     }
 
     try {
@@ -63,7 +104,7 @@ export default function spaceRoutes(fastify: FastifyInstance): void {
       return await reply.redirect(`/admin/espacios/${id}`);
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return reply.code(400).send("El slug o el subdominio ya están en uso");
+        return renderWithError(request, reply, null, action, DUPLICATE_MESSAGE);
       }
       throw error;
     }
@@ -78,22 +119,31 @@ export default function spaceRoutes(fastify: FastifyInstance): void {
     }
 
     const cover = await resolveCoverImage(space.coverMediaId);
-    await reply.view("admin/spaces/form.eta", { space, cover, action: `/admin/espacios/${id}` });
+    await reply.view("admin/spaces/form.eta", {
+      space,
+      cover,
+      action: `/admin/espacios/${id}`,
+      values: spaceValues(space),
+      error: null,
+    });
   });
 
   fastify.post<{ Params: { id: string } }>("/:id", async (request, reply) => {
     const { id } = idParamSchema.parse(request.params);
+    const action = `/admin/espacios/${id}`;
     const parsed = spaceFormSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send(parsed.error.message);
+      const space = await getSpace(id);
+      return renderWithError(request, reply, space, action, formErrorMessage(parsed.error, SPACE_FIELD_LABELS));
     }
 
     try {
       await updateSpace(id, parsed.data);
-      return await reply.redirect(`/admin/espacios/${id}`);
+      return await reply.redirect(action);
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return reply.code(400).send("El slug o el subdominio ya están en uso");
+        const space = await getSpace(id);
+        return renderWithError(request, reply, space, action, DUPLICATE_MESSAGE);
       }
       throw error;
     }

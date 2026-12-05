@@ -6,28 +6,31 @@
     <span class="subtitle">Alta rápida — el cuerpo se escribe en el editor</span>
   </div>
 </div>
+<% if (it.error) { %>
+<div class="banner banner-error" role="alert"><span><%= it.error %></span></div>
+<% } %>
 <form method="post" action="/admin/posts">
   <div class="field-row">
     <label class="field">
       <span class="kicker">Espacio</span>
       <select class="input" name="spaceId" required>
         <% it.spaceOptions.forEach(function(space) { %>
-        <option value="<%= space.id %>"><%= space.name %></option>
+        <option value="<%= space.id %>"<%= it.values.spaceId === space.id ? " selected" : "" %>><%= space.name %></option>
         <% }) %>
       </select>
     </label>
     <label class="field">
       <span class="kicker">Slug</span>
-      <input class="input" type="text" name="slug" placeholder="Se completa solo con el título" required />
+      <input class="input" type="text" name="slug" placeholder="Se completa solo con el título" required value="<%= it.values.slug || "" %>" />
     </label>
     <label class="field">
       <span class="kicker">Título</span>
-      <input class="input" type="text" name="title" placeholder="Título del post" required />
+      <input class="input" type="text" name="title" placeholder="Título del post" required value="<%= it.values.title || "" %>" />
     </label>
   </div>
   <label class="field">
     <span class="kicker">Extracto</span>
-    <textarea class="input" name="excerpt" rows="2" placeholder="Dos líneas que resumen el post."></textarea>
+    <textarea class="input" name="excerpt" rows="2" placeholder="Dos líneas que resumen el post."><%= it.values.excerpt || "" %></textarea>
   </label>
   <button class="btn btn-primary" type="submit">Crear y abrir editor</button>
 </form>

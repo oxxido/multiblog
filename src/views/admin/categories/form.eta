@@ -3,6 +3,9 @@
 <div class="admin-page-header">
   <h1><%= it.category ? "Editar categoría" : "Nueva categoría" %></h1>
 </div>
+<% if (it.error) { %>
+<div class="banner banner-error" role="alert"><span><%= it.error %></span></div>
+<% } %>
 <form method="post" action="<%= it.action %>">
   <% if (it.category) { %>
   <p class="field-help">Espacio: <%= it.category.spaceName %></p>
@@ -11,18 +14,18 @@
     <span class="kicker">Espacio</span>
     <select class="input" name="spaceId" required>
       <% it.spaceOptions.forEach(function(space) { %>
-      <option value="<%= space.id %>"><%= space.name %></option>
+      <option value="<%= space.id %>"<%= it.values.spaceId === space.id ? " selected" : "" %>><%= space.name %></option>
       <% }) %>
     </select>
   </label>
   <% } %>
   <label class="field">
     <span class="kicker">Slug</span>
-    <input class="input" type="text" name="slug" required value="<%= it.category ? it.category.slug : "" %>" />
+    <input class="input" type="text" name="slug" required value="<%= it.values.slug || "" %>" />
   </label>
   <label class="field">
     <span class="kicker">Nombre</span>
-    <input class="input" type="text" name="name" required value="<%= it.category ? it.category.name : "" %>" />
+    <input class="input" type="text" name="name" required value="<%= it.values.name || "" %>" />
   </label>
   <label class="field">
     <span class="kicker">Descripción</span>
@@ -30,7 +33,7 @@
       class="input"
       type="text"
       name="description"
-      value="<%= it.category && it.category.description ? it.category.description : "" %>"
+      value="<%= it.values.description || "" %>"
     />
   </label>
   <button class="btn btn-primary" type="submit">Guardar</button>

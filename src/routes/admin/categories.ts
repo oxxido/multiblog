@@ -1,7 +1,7 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import postgres from "postgres";
 import {
+  type CategoryDetail,
   createCategory,
   deleteCategory,
   getCategory,
@@ -9,24 +9,39 @@ import {
   updateCategory,
 } from "../../modules/taxonomy/categories.js";
 import { listActiveSpaceOptions } from "../../modules/taxonomy/spaces.js";
-
-const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const SLUG_MESSAGE = "Sólo minúsculas, números y guiones";
+import { formErrorMessage, isUniqueViolation, PICK_MESSAGE, REQUIRED_MESSAGE, slugField, submittedText } from "./formErrors.js";
 
 const categoryFormSchema = z.object({
-  slug: z.string().min(1).regex(SLUG_PATTERN, SLUG_MESSAGE),
-  name: z.string().min(1),
+  slug: slugField,
+  name: z.string().min(1, REQUIRED_MESSAGE),
   description: z.string().trim().transform((value) => (value.length > 0 ? value : null)),
 });
 
-const newCategoryFormSchema = categoryFormSchema.extend({ spaceId: z.uuid() });
+const newCategoryFormSchema = categoryFormSchema.extend({ spaceId: z.uuid(PICK_MESSAGE) });
 
 const idParamSchema = z.object({ id: z.uuid() });
 
-const UNIQUE_VIOLATION = "23505";
+const CATEGORY_FIELD_LABELS = { spaceId: "Espacio", slug: "Slug", name: "Nombre", description: "Descripción" };
 
-function isUniqueViolation(error: unknown): boolean {
-  return error instanceof postgres.PostgresError && error.code === UNIQUE_VIOLATION;
+const DUPLICATE_MESSAGE = "Ya existe una categoría con ese slug en ese espacio";
+
+function categoryValues(category: CategoryDetail): Record<string, string> {
+  return { slug: category.slug, name: category.name, description: category.description ?? "" };
+}
+
+// Vuelve a mostrar el formulario con lo que se envió y el motivo del rechazo,
+// en lugar de una pantalla con el error crudo.
+async function renderWithError(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  category: CategoryDetail | null,
+  action: string,
+  error: string,
+): Promise<void> {
+  const spaceOptions = category ? null : await listActiveSpaceOptions();
+  await reply
+    .code(400)
+    .view("admin/categories/form.eta", { category, spaceOptions, action, values: submittedText(request.body), error });
 }
 
 export default function categoryRoutes(fastify: FastifyInstance): void {
@@ -41,13 +56,16 @@ export default function categoryRoutes(fastify: FastifyInstance): void {
       category: null,
       spaceOptions,
       action: "/admin/categorias",
+      values: {},
+      error: null,
     });
   });
 
   fastify.post("/", async (request, reply) => {
+    const action = "/admin/categorias";
     const parsed = newCategoryFormSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send(parsed.error.message);
+      return renderWithError(request, reply, null, action, formErrorMessage(parsed.error, CATEGORY_FIELD_LABELS));
     }
 
     const { spaceId, ...input } = parsed.data;
@@ -57,7 +75,7 @@ export default function categoryRoutes(fastify: FastifyInstance): void {
       return await reply.redirect("/admin/categorias");
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return reply.code(400).send("Ya existe una categoría con ese slug en ese espacio");
+        return renderWithError(request, reply, null, action, DUPLICATE_MESSAGE);
       }
       throw error;
     }
@@ -75,22 +93,27 @@ export default function categoryRoutes(fastify: FastifyInstance): void {
       category,
       spaceOptions: null,
       action: `/admin/categorias/${id}`,
+      values: categoryValues(category),
+      error: null,
     });
   });
 
   fastify.post<{ Params: { id: string } }>("/:id", async (request, reply) => {
     const { id } = idParamSchema.parse(request.params);
+    const action = `/admin/categorias/${id}`;
     const parsed = categoryFormSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send(parsed.error.message);
+      const category = await getCategory(id);
+      return renderWithError(request, reply, category, action, formErrorMessage(parsed.error, CATEGORY_FIELD_LABELS));
     }
 
     try {
       await updateCategory(id, parsed.data);
-      return await reply.redirect(`/admin/categorias/${id}`);
+      return await reply.redirect(action);
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return reply.code(400).send("Ya existe una categoría con ese slug en ese espacio");
+        const category = await getCategory(id);
+        return renderWithError(request, reply, category, action, DUPLICATE_MESSAGE);
       }
       throw error;
     }

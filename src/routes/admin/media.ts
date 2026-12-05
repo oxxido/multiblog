@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import multipart from "@fastify/multipart";
 import {
@@ -15,6 +15,7 @@ import { buildThumbnail } from "../../modules/media/derivatives.js";
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
 const idParamSchema = z.object({ id: z.uuid() });
+const listQuerySchema = z.object({ error: z.string().optional() });
 
 function toThumbnail(item: { id: string; width: number | null }): { thumbnail: string } {
   return { thumbnail: buildThumbnail(item.id, item.width) };
@@ -42,17 +43,27 @@ function toPanelItem(item: MediaSummary): {
 export default async function mediaRoutes(fastify: FastifyInstance): Promise<void> {
   await fastify.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES } });
 
-  fastify.get("/", async (_request, reply) => {
+  fastify.get("/", async (request, reply) => {
+    const { error } = listQuerySchema.parse(request.query);
     const items = await listMedia();
     await reply.view("admin/media/list.eta", {
       items: items.map((item) => ({ ...item, ...toThumbnail(item) })),
+      error: error ?? null,
     });
   });
 
   fastify.post("/", async (request, reply) => {
+    // El panel de selección (fetch) muestra el texto de la respuesta; el
+    // formulario de /admin/media navega, así que vuelve al listado con el
+    // motivo en el recuadro rojo en vez de una pantalla con el error suelto.
+    const reject = (message: string): FastifyReply =>
+      request.headers.accept?.includes("application/json")
+        ? reply.code(400).type("text/plain; charset=utf-8").send(message)
+        : reply.redirect(`/admin/media?error=${encodeURIComponent(message)}`);
+
     const file = await request.file();
     if (!file) {
-      return reply.code(400).send("Falta el archivo");
+      return reject("Falta el archivo");
     }
 
     let buffer: Buffer;
@@ -64,7 +75,7 @@ export default async function mediaRoutes(fastify: FastifyInstance): Promise<voi
       // mismo límite que valida uploadMedia (defensa en profundidad: acá se
       // aplica ni bien el archivo entra, sin bufferearlo entero primero).
       if ((error as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") {
-        return reply.code(400).send("El archivo supera el tamaño máximo (15 MB)");
+        return reject("El archivo supera el tamaño máximo (15 MB)");
       }
       throw error;
     }
@@ -74,7 +85,7 @@ export default async function mediaRoutes(fastify: FastifyInstance): Promise<voi
       uploaded = await uploadMedia(buffer, file.filename, file.mimetype);
     } catch (error) {
       if (error instanceof MediaValidationError) {
-        return reply.code(400).send(error.message);
+        return reject(error.message);
       }
       throw error;
     }
