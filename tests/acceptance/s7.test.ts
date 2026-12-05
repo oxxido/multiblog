@@ -125,7 +125,14 @@ test("un archivo de MIME inválido se rechaza al subir", async () => {
     url: "/admin/media",
     ...multipartUpload(Buffer.from("no soy una imagen"), "archivo.txt", "text/plain", cookie),
   });
-  assert.equal(response.statusCode, 400);
+  assert.equal(response.statusCode, 302);
+  const location = response.headers.location?.toString() ?? "";
+  assert.match(location, /^\/admin\/media\?error=/);
+
+  // El motivo aparece en el recuadro rojo del listado, no como pantalla suelta.
+  const list = await app.inject({ method: "GET", url: location, headers: { cookie } });
+  assert.equal(list.statusCode, 200);
+  assert.match(list.body, /class="banner banner-error"/);
 
   await app.close();
 });
@@ -140,7 +147,19 @@ test("un archivo que supera el tamaño máximo se rechaza al subir", async () =>
     url: "/admin/media",
     ...multipartUpload(oversized, "grande.jpg", "image/jpeg", cookie),
   });
-  assert.equal(response.statusCode, 400);
+  assert.equal(response.statusCode, 302);
+  assert.match(response.headers.location?.toString() ?? "", /^\/admin\/media\?error=.*15%20MB/);
+
+  // El panel de selección sube con fetch y lee el motivo como texto.
+  const panelUpload = multipartUpload(oversized, "grande.jpg", "image/jpeg", cookie);
+  const viaPanel = await app.inject({
+    method: "POST",
+    url: "/admin/media",
+    payload: panelUpload.payload,
+    headers: { ...panelUpload.headers, accept: "application/json" },
+  });
+  assert.equal(viaPanel.statusCode, 400);
+  assert.match(viaPanel.body, /15 MB/);
 
   await app.close();
 });

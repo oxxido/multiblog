@@ -5,6 +5,9 @@
     <span class="subtitle"><%= it.items.length %> imágenes · máximo 15 MB por archivo</span>
   </div>
 </div>
+<% if (it.error) { %>
+<div class="banner banner-error" role="alert"><span><%= it.error %></span></div>
+<% } %>
 <form class="field" method="post" action="/admin/media" enctype="multipart/form-data">
   <label class="field">
     <span class="kicker">Subir imagen (JPEG, PNG o WebP, máximo 15 MB)</span>

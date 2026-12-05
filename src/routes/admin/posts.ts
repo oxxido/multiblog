@@ -23,6 +23,7 @@ import { resolveCoverImage } from "../../modules/media/media.js";
 import { assistText, DEFAULT_PROMPTS } from "../../modules/ai/assist.js";
 import { translatePost } from "../../modules/translation/translate.js";
 import { previewUrlFor, spaceUrlFor } from "../public/urls.js";
+import { formErrorMessage, isUniqueViolation, PICK_MESSAGE, REQUIRED_MESSAGE, slugField, submittedText } from "./formErrors.js";
 
 // Checkboxes repetidos llegan como array; ninguno tildado llega ausente.
 function toArray(value: unknown): unknown[] {
@@ -32,40 +33,49 @@ function toArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [value];
 }
 
-const categoryIdsField = z.preprocess(toArray, z.array(z.uuid()));
-
-const slugField = z
-  .string()
-  .min(1)
-  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "El slug sólo admite minúsculas, números y guiones");
+const categoryIdsField = z.preprocess(toArray, z.array(z.uuid(PICK_MESSAGE)));
 
 const excerptField = z.string().trim().transform((value) => (value.length > 0 ? value : null));
 
 const coverMediaIdField = z.preprocess(
   (value) => (typeof value === "string" && value.trim().length > 0 ? value : null),
-  z.uuid().nullable(),
+  z.uuid(PICK_MESSAGE).nullable(),
 );
 
 // Paso mínimo de creación (T5 de docs/archive/v1/slices/05.md): sin cuerpo ni
 // categorías todavía. El post se crea con body_md vacío y se termina de
 // escribir en /admin/posts/{id}, que ya es la pantalla de edición completa.
 const newPostFormSchema = z.object({
-  spaceId: z.uuid(),
+  spaceId: z.uuid(PICK_MESSAGE),
   slug: slugField,
-  title: z.string().min(1),
+  title: z.string().min(1, REQUIRED_MESSAGE),
   excerpt: excerptField,
 });
 
 const editPostFormSchema = z.object({
-  spaceId: z.uuid(),
+  spaceId: z.uuid(PICK_MESSAGE),
   slug: slugField,
-  title: z.string().min(1),
+  title: z.string().min(1, REQUIRED_MESSAGE),
   excerpt: excerptField,
   bodyMd: z.string(),
   categoryIds: categoryIdsField,
   tags: z.string().default("").transform(parseTagNames),
   coverMediaId: coverMediaIdField,
 });
+
+const POST_FIELD_LABELS = {
+  spaceId: "Espacio",
+  slug: "Slug",
+  title: "Título",
+  excerpt: "Extracto",
+  bodyMd: "Cuerpo",
+  categoryIds: "Categorías",
+  tags: "Tags",
+  coverMediaId: "Portada",
+  publishAt: "Fecha de programación",
+};
+
+const DUPLICATE_SLUG_MESSAGE = "Slug: ya lo usa (o lo usó antes) otro post de este espacio en este idioma";
 
 const autosaveBodySchema = z.object({ bodyMd: z.string() });
 const assistBodySchema = z.object({ prompt: z.string().trim().min(1).max(4000), bodyMd: z.string().trim().min(1).max(200_000) });
@@ -95,7 +105,7 @@ async function afterActionPath(request: FastifyRequest, id: string): Promise<str
 const scheduleFormSchema = z.object({
   publishAt: z
     .string()
-    .min(1)
+    .min(1, REQUIRED_MESSAGE)
     .transform((value, ctx) => {
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) {
@@ -110,7 +120,7 @@ const scheduleFormSchema = z.object({
     }),
 });
 
-const postQuerySchema = z.object({ translateError: z.string().optional() });
+const postQuerySchema = z.object({ translateError: z.string().optional(), error: z.string().optional() });
 
 export default function postRoutes(fastify: FastifyInstance): void {
   fastify.get("/", async (_request, reply) => {
@@ -126,22 +136,34 @@ export default function postRoutes(fastify: FastifyInstance): void {
 
   fastify.get("/new", async (_request, reply) => {
     const spaceOptions = await listActiveSpaceOptions();
-    await reply.view("admin/posts/new.eta", { spaceOptions });
+    await reply.view("admin/posts/new.eta", { spaceOptions, error: null, values: {} });
   });
 
   fastify.post("/", async (request, reply) => {
+    const renderWithError = async (error: string): Promise<void> => {
+      const spaceOptions = await listActiveSpaceOptions();
+      await reply.code(400).view("admin/posts/new.eta", { spaceOptions, error, values: submittedText(request.body) });
+    };
+
     const parsed = newPostFormSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send(parsed.error.message);
+      return renderWithError(formErrorMessage(parsed.error, POST_FIELD_LABELS));
     }
 
-    const { id } = await createPost({ ...parsed.data, bodyMd: "", categoryIds: [], tagNames: [], coverMediaId: null });
-    return reply.redirect(`/admin/posts/${id}`);
+    try {
+      const { id } = await createPost({ ...parsed.data, bodyMd: "", categoryIds: [], tagNames: [], coverMediaId: null });
+      return await reply.redirect(`/admin/posts/${id}`);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return renderWithError(DUPLICATE_SLUG_MESSAGE);
+      }
+      throw error;
+    }
   });
 
   fastify.get<{ Params: { id: string } }>("/:id", async (request, reply) => {
     const { id } = idParamSchema.parse(request.params);
-    const { translateError } = postQuerySchema.parse(request.query);
+    const { translateError, error } = postQuerySchema.parse(request.query);
     const post = await getPost(id);
 
     if (!post) {
@@ -172,6 +194,7 @@ export default function postRoutes(fastify: FastifyInstance): void {
       sibling,
       siblingIsStale,
       translateError: translateError ?? null,
+      actionError: error ?? null,
       assistPrompts: DEFAULT_PROMPTS,
       action: `/admin/posts/${id}`,
       initialDoc: fromMarkdown(post.bodyMd),
@@ -183,11 +206,18 @@ export default function postRoutes(fastify: FastifyInstance): void {
     const { id } = idParamSchema.parse(request.params);
     const parsed = editPostFormSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send(parsed.error.message);
+      return reply.code(400).type("text/plain; charset=utf-8").send(formErrorMessage(parsed.error, POST_FIELD_LABELS));
     }
 
     const { tags: tagNames, ...rest } = parsed.data;
-    await updatePost(id, { ...rest, tagNames });
+    try {
+      await updatePost(id, { ...rest, tagNames });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return reply.code(400).type("text/plain; charset=utf-8").send(DUPLICATE_SLUG_MESSAGE);
+      }
+      throw error;
+    }
     // Sólo acá, nunca en /autosave (§0 de docs/archive/v1/slices/10.md): una revisión
     // por guardado explícito del formulario completo, si el cuerpo cambió.
     await recordRevisionIfChanged(id, rest.bodyMd);
@@ -201,7 +231,7 @@ export default function postRoutes(fastify: FastifyInstance): void {
     const { id } = idParamSchema.parse(request.params);
     const parsed = autosaveBodySchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send(parsed.error.message);
+      return reply.code(400).type("text/plain; charset=utf-8").send(formErrorMessage(parsed.error, POST_FIELD_LABELS));
     }
 
     await autosavePostBody(id, parsed.data.bodyMd);
@@ -254,7 +284,8 @@ export default function postRoutes(fastify: FastifyInstance): void {
     const { id } = idParamSchema.parse(request.params);
     const parsed = scheduleFormSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send(parsed.error.message);
+      const message = formErrorMessage(parsed.error, POST_FIELD_LABELS);
+      return reply.redirect(`/admin/posts/${id}?error=${encodeURIComponent(message)}`);
     }
 
     await schedulePost(id, parsed.data.publishAt);

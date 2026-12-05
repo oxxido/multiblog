@@ -6,18 +6,21 @@
   <span class="badge badge-draft">Archivado</span>
   <% } %>
 </div>
+<% if (it.error) { %>
+<div class="banner banner-error" role="alert"><span><%= it.error %></span></div>
+<% } %>
 <form method="post" action="<%= it.action %>">
   <label class="field">
     <span class="kicker">Slug</span>
-    <input class="input" type="text" name="slug" required value="<%= it.space ? it.space.slug : "" %>" />
+    <input class="input" type="text" name="slug" required value="<%= it.values.slug || "" %>" />
   </label>
   <label class="field">
     <span class="kicker">Subdominio</span>
-    <input class="input" type="text" name="subdomain" required value="<%= it.space ? it.space.subdomain : "" %>" />
+    <input class="input" type="text" name="subdomain" required value="<%= it.values.subdomain || "" %>" />
   </label>
   <label class="field">
     <span class="kicker">Nombre</span>
-    <input class="input" type="text" name="name" required value="<%= it.space ? it.space.name : "" %>" />
+    <input class="input" type="text" name="name" required value="<%= it.values.name || "" %>" />
   </label>
   <label class="field">
     <span class="kicker">Descripción</span>
@@ -25,7 +28,7 @@
       class="input"
       type="text"
       name="description"
-      value="<%= it.space && it.space.description ? it.space.description : "" %>"
+      value="<%= it.values.description || "" %>"
     />
   </label>
   <label class="field">
@@ -34,12 +37,12 @@
       class="input input-color"
       type="color"
       name="accentColor"
-      value="<%= it.space && it.space.accentColor ? it.space.accentColor : "#5980a6" %>"
+      value="<%= it.values.accentColor || "#5980a6" %>"
     />
   </label>
   <div class="field">
     <span class="kicker">Portada</span>
-    <%~ include("../../partials/cover-field", { cover: it.cover, value: it.space ? it.space.coverMediaId : null }) %>
+    <%~ include("../../partials/cover-field", { cover: it.cover, value: it.values.coverMediaId || null }) %>
   </div>
   <button class="btn btn-primary" type="submit">Guardar</button>
 </form>

@@ -26,6 +26,8 @@
 
 <% if (it.translateError) { %>
 <div class="banner banner-error"><span><%= it.translateError %></span></div>
+<% } %> <% if (it.actionError) { %>
+<div class="banner banner-error" role="alert"><span><%= it.actionError %></span></div>
 <% } %> <% if (it.sibling && it.siblingIsStale) { %>
 <div class="banner banner-warning">
   <span><strong>Traducción desactualizada.</strong> El post en <%= it.post.lang.toUpperCase() %> cambió después de la última traducción.</span>

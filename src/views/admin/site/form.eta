@@ -5,6 +5,9 @@
     <span class="subtitle"><%= it.baseDomain %> — portada y textos</span>
   </div>
 </div>
+<% if (it.error) { %>
+<div class="banner banner-error" role="alert"><span><%= it.error %></span></div>
+<% } %>
 <form method="post" action="/admin/sitio">
   <div class="field">
     <span class="kicker">Imagen de cabecera</span>
