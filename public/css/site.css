@@ -254,8 +254,13 @@ html:has(.canvas-page) {
 
 .space-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
+}
+@media (min-width: 720px) {
+  .space-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .space-card {
   display: flex;
